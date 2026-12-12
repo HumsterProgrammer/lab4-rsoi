@@ -29,10 +29,10 @@ jobs:
       - name: Build Docker images inside minikube
         run: |
           eval $(minikube docker-env)
-          docker build -t hotels/loyalty:latest     ./services/service_loyalty
-          docker build -t hotels/payment:latest     ./services/service_payment
-          docker build -t hotels/reservation:latest ./services/service_reservation
-          docker build -t hotels/gateway:latest     ./services/service_gateway
+          docker build -t hotels/loyalty:latest     ./v2/service_loyalty
+          docker build -t hotels/payment:latest     ./v2/service_payment
+          docker build -t hotels/reservation:latest ./v2/service_reservation
+          docker build -t hotels/gateway:latest     ./v2/service_gateway
 
       - name: Install Helm
         uses: azure/setup-helm@v3
