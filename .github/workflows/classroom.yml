@@ -182,17 +182,12 @@ jobs:
       - name: Install newman
         run: npm install -g newman
       
-      - name: Port-forward ingress to localhost:8080
+      - name: Setup hosts and port-forward for tests
         run: |
+          echo "127.0.0.1 gateway.local" | sudo tee -a /etc/hosts
           kubectl port-forward -n ingress-nginx svc/ingress-nginx-controller 8080:80 &
-          # ждём, пока порт откроется
-          for i in $(seq 1 30); do
-            if curl -s -o /dev/null -H "Host: gateway.local" http://localhost:8080/api/v1/hotels; then
-              echo "Port-forward ready"
-              break
-            fi
-            sleep 1
-          done
+          sleep 3
+          curl -s -o /dev/null -w "%{http_code}\n" -H "Host: gateway.local" http://localhost:8080/api/v1/hotels
       
       - name: Autograding
         uses: education/autograding@v1
