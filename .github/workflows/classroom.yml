@@ -63,12 +63,25 @@ jobs:
 
       - name: Create per-service databases
         run: |
+          # Пароль суперпользователя postgres (ключ postgres-password в секрете)
+          PGPASSWORD=$(kubectl get secret postgres-postgresql \
+            -o jsonpath="{.data.postgres-password}" | base64 -d)
+
           for db in loyalties payments reservations; do
             echo "Ensuring database: $db"
-            kubectl exec postgres-postgresql-0 -- \
-              psql -U postgres -tAc "SELECT 1 FROM pg_database WHERE datname='$db'" | grep -q 1 || \
+
+            exists=$(kubectl exec postgres-postgresql-0 -- \
+              env PGPASSWORD="$PGPASSWORD" \
+              psql -U postgres -tAc \
+              "SELECT 1 FROM pg_database WHERE datname='$db'")
+
+            if [ "$exists" != "1" ]; then
               kubectl exec postgres-postgresql-0 -- \
+                env PGPASSWORD="$PGPASSWORD" \
                 psql -U postgres -c "CREATE DATABASE $db;"
+            else
+              echo "  $db already exists"
+            fi
           done
 
       - name: Copy SQL init scripts into PostgreSQL pod
@@ -76,7 +89,6 @@ jobs:
           if [ -d ./postgres ] && ls ./postgres/*.sql >/dev/null 2>&1; then
             kubectl exec postgres-postgresql-0 -- mkdir -p /tmp/init
             kubectl cp ./postgres/. postgres-postgresql-0:/tmp/init/
-            echo "Copied files:"
             kubectl exec postgres-postgresql-0 -- ls -la /tmp/init/
           else
             echo "No .sql files in ./postgres/ — skipping"
@@ -84,13 +96,13 @@ jobs:
 
       - name: Apply SQL init scripts
         run: |
-          cat > /tmp/apply_sql.sh <<'EOF'
+          cat > /tmp/apply_sql.sh <<'SCRIPT'
           #!/usr/bin/env bash
           set +e
           shopt -s nullglob
           files=(/tmp/init/*.sql)
           if [ ${#files[@]} -eq 0 ]; then
-            echo "No SQL files in /tmp/init/, nothing to apply"
+            echo "No SQL files, nothing to apply"
             exit 0
           fi
           for f in "${files[@]}"; do
@@ -111,20 +123,30 @@ jobs:
             fi
           done
           exit 0
-          EOF
+          SCRIPT
+
+          PGPASSWORD=$(kubectl get secret postgres-postgresql \
+            -o jsonpath="{.data.postgres-password}" | base64 -d)
+
           kubectl cp /tmp/apply_sql.sh postgres-postgresql-0:/tmp/apply_sql.sh
           kubectl exec postgres-postgresql-0 -- chmod +x /tmp/apply_sql.sh
-          kubectl exec postgres-postgresql-0 -- /tmp/apply_sql.sh
-
+          kubectl exec postgres-postgresql-0 -- \
+            env PGPASSWORD="$PGPASSWORD" /tmp/apply_sql.sh
+      
       - name: Verify DB schemas
         run: |
+          PGPASSWORD=$(kubectl get secret postgres-postgresql \
+            -o jsonpath="{.data.postgres-password}" | base64 -d)
+
           for db in loyalties payments reservations; do
             echo "=== $db ==="
             count=$(kubectl exec postgres-postgresql-0 -- \
+              env PGPASSWORD="$PGPASSWORD" \
               psql -U postgres -d "$db" -tAc \
               "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='public'")
             echo "  tables: $count"
-            kubectl exec postgres-postgresql-0 -- psql -U postgres -d "$db" -c "\dt"
+            kubectl exec postgres-postgresql-0 -- \
+              env PGPASSWORD="$PGPASSWORD" psql -U postgres -d "$db" -c "\dt"
           done
 
       - name: Deploy services with Helm
