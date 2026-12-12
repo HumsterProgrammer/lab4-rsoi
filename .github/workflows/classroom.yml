@@ -21,6 +21,7 @@ jobs:
         with:
           cpus: max
           memory: max
+          container-runtime: docker
 
       - name: Enable ingress addon
         run: minikube addons enable ingress
