@@ -20,7 +20,7 @@ services:
   loyalty:
     build: ./services/service_loyalty
     environment:
-      DB_HOST: postgres
+      DB_HOST: loyalty_db
       DB_PORT: 5432
       DB_NAME: loyalties
       DB_USER: postgres
@@ -32,7 +32,7 @@ services:
   payment:
     build: ./services/service_payment
     environment:
-      DB_HOST: postgres
+      DB_HOST: payment_db
       DB_NAME: payments
       DB_USER: postgres
       DB_PASSWORD: postgres
@@ -43,7 +43,7 @@ services:
   reservation:
     build: ./services/service_reservation
     environment:
-      DB_HOST: postgres
+      DB_HOST: reservation_db
       DB_NAME: reservations
       DB_USER: postgres
       DB_PASSWORD: postgres
