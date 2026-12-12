@@ -176,7 +176,7 @@ jobs:
             echo "Smoke test returned non-2xx (non-fatal — check reservation logs)"
 
       - name: Wait before services are ready
-        run: kubectl wait -n test -l app.kubernetes.io/name=gateway pod --for=condition=Ready --timeout 3m
+        run: kubectl wait -n default -l app.kubernetes.io/instance=gateway pod --for=condition=Ready --timeout=3m
       
       # TODO setup parameters in classroom/autograding.json
       
