@@ -179,6 +179,8 @@ jobs:
         run: kubectl wait -n default -l app.kubernetes.io/instance=gateway pod --for=condition=Ready --timeout=3m
       
       # TODO setup parameters in classroom/autograding.json
+      - name: Install newman
+        run: npm install -g newman
       
       - name: Autograding
         uses: education/autograding@v1
