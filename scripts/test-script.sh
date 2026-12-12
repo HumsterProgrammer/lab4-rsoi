@@ -38,7 +38,30 @@ step() {
 
   printf "=== Step %d: scale %s to %s ===\n" "$step" "$deployment" "$replicas"
 
-  kubectl scale deployment "$deployment" -n "$namespace" --replicas "$replicas" 
+  kubectl scale deployment "$deployment" -n "$namespace" --replicas "$replicas"
+
+  if [[ "$replicas" -eq 0 ]]; then
+    # Ждём, пока поды реально исчезнут (иначе запрос ещё попадёт на живой под → 200)
+    echo "Waiting for pods of $deployment to terminate..."
+    kubectl wait -n "$namespace" \
+      --for=delete pod \
+      -l app.kubernetes.io/instance="$deployment" \
+      --timeout=90s || true
+  else
+    # Ждём, пока deployment станет доступным (rollout status ждёт minAvailable)
+    echo "Waiting for $deployment rollout to complete..."
+    kubectl rollout status deployment "$deployment" -n "$namespace" --timeout=120s
+
+    # Дополнительно ждём Ready у подов (rollout status иногда возвращается раньше,
+    # чем readinessProbe успевает пройти)
+    kubectl wait -n "$namespace" \
+      --for=condition=Ready pod \
+      -l app.kubernetes.io/instance="$deployment" \
+      --timeout=120s
+  fi
+
+  # Небольшая пауза, чтобы kube-proxy/ingress-nginx обновили список эндпоинтов
+  sleep 3
 
   newman run \
     --delay-request=100 \
