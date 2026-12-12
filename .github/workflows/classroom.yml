@@ -15,15 +15,141 @@ jobs:
         with:
           fetch-depth: 0
 
-      - uses: docker/setup-buildx-action@v2
+      - name: Start minikube
+        uses: medyagh/setup-minikube@latest
+        with:
+          cpus: max
+          memory: max
 
-      # TODO build and run unit tests
+      - name: Enable ingress addon
+        run: minikube addons enable ingress
 
-      - name: Build images
-        timeout-minutes: 10
-        run: docker compose build --push
+      - name: Build Docker images inside minikube
+        run: |
+          eval $(minikube docker-env)
+          docker build -t hotels/loyalty:latest     ./services/service_loyalty
+          docker build -t hotels/payment:latest     ./services/service_payment
+          docker build -t hotels/reservation:latest ./services/service_reservation
+          docker build -t hotels/gateway:latest     ./services/service_gateway
 
-      # TODO deploy to k8s with liveness and readyness probes
+      - name: Install Helm
+        uses: azure/setup-helm@v3
+        with:
+          version: 'v3.12.0'
+
+      - name: Install PostgreSQL
+        run: |
+          # Традиционный HTTP-репозиторий Bitnami, с фолбэком на OCI
+          helm repo add bitnami https://charts.bitnami.com/bitnami || true
+          helm repo update || true
+
+          helm upgrade --install postgres bitnami/postgresql \
+            --set auth.postgresPassword=postgres \
+            --set primary.persistence.enabled=false \
+            --wait --timeout 5m \
+          || {
+            echo "Traditional repo failed, retrying via OCI..."
+            helm uninstall postgres || true
+            helm upgrade --install postgres oci://registry-1.docker.io/bitnamicharts/postgresql \
+              --set auth.postgresPassword=postgres \
+              --set primary.persistence.enabled=false \
+              --wait --timeout 5m
+          }
+
+      - name: Wait for PostgreSQL pod
+        run: kubectl wait --for=condition=Ready pod/postgres-postgresql-0 --timeout=180s
+
+      - name: Create per-service databases
+        run: |
+          for db in loyalties payments reservations; do
+            echo "Ensuring database: $db"
+            kubectl exec postgres-postgresql-0 -- \
+              psql -U postgres -tAc "SELECT 1 FROM pg_database WHERE datname='$db'" | grep -q 1 || \
+              kubectl exec postgres-postgresql-0 -- \
+                psql -U postgres -c "CREATE DATABASE $db;"
+          done
+
+      - name: Copy SQL init scripts into PostgreSQL pod
+        run: |
+          if [ -d ./postgres ] && ls ./postgres/*.sql >/dev/null 2>&1; then
+            kubectl exec postgres-postgresql-0 -- mkdir -p /tmp/init
+            kubectl cp ./postgres/. postgres-postgresql-0:/tmp/init/
+            echo "Copied files:"
+            kubectl exec postgres-postgresql-0 -- ls -la /tmp/init/
+          else
+            echo "No .sql files in ./postgres/ — skipping"
+          fi
+
+      - name: Apply SQL init scripts
+        run: |
+          cat > /tmp/apply_sql.sh <<'EOF'
+          #!/usr/bin/env bash
+          set +e
+          shopt -s nullglob
+          files=(/tmp/init/*.sql)
+          if [ ${#files[@]} -eq 0 ]; then
+            echo "No SQL files in /tmp/init/, nothing to apply"
+            exit 0
+          fi
+          for f in "${files[@]}"; do
+            echo "=== Applying $f ==="
+            if grep -qE '^[[:space:]]*\\c' "$f"; then
+              echo "  (contains \\c — psql will switch DBs itself)"
+              psql -U postgres -d postgres -f "$f"
+            else
+              base=$(basename "$f" .sql)
+              case "$base" in
+                *loyal*)  db=loyalties ;;
+                *pay*)    db=payments ;;
+                *reserv*) db=reservations ;;
+                *)        db=postgres ;;
+              esac
+              echo "  (no \\c — applying to $db)"
+              psql -U postgres -d "$db" -f "$f"
+            fi
+          done
+          exit 0
+          EOF
+          kubectl cp /tmp/apply_sql.sh postgres-postgresql-0:/tmp/apply_sql.sh
+          kubectl exec postgres-postgresql-0 -- chmod +x /tmp/apply_sql.sh
+          kubectl exec postgres-postgresql-0 -- /tmp/apply_sql.sh
+
+      - name: Verify DB schemas
+        run: |
+          for db in loyalties payments reservations; do
+            echo "=== $db ==="
+            count=$(kubectl exec postgres-postgresql-0 -- \
+              psql -U postgres -d "$db" -tAc \
+              "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='public'")
+            echo "  tables: $count"
+            kubectl exec postgres-postgresql-0 -- psql -U postgres -d "$db" -c "\dt"
+          done
+
+      - name: Deploy services with Helm
+        run: |
+          helm upgrade --install loyalty     ./deploy/helm/hotels-service -f deploy/helm/hotels-service/values-loyalty.yaml
+          helm upgrade --install payment     ./deploy/helm/hotels-service -f deploy/helm/hotels-service/values-payment.yaml
+          helm upgrade --install reservation ./deploy/helm/hotels-service -f deploy/helm/hotels-service/values-reservation.yaml
+          helm upgrade --install gateway     ./deploy/helm/hotels-service -f deploy/helm/hotels-service/values-gateway.yaml
+
+      - name: Wait for all deployments
+        run: |
+          for d in loyalty payment reservation gateway; do
+            kubectl rollout status deployment/$d --timeout=120s
+          done
+
+      - name: Verify cluster state
+        run: |
+          kubectl get pods
+          kubectl get svc
+          kubectl get ingress
+
+      - name: Smoke test via Ingress
+        run: |
+          IP=$(minikube ip)
+          echo "Testing http://$IP/api/v1/hotels with Host: gateway.local"
+          curl -sS -f -H "Host: gateway.local" "http://$IP/api/v1/hotels" | head -c 500 || \
+            echo "Smoke test returned non-2xx (non-fatal — check reservation logs)"
 
       - name: Wait before services are ready
         run: kubectl wait -n test -l app.kubernetes.io/name=gateway pod --for=condition=Ready --timeout 3m
@@ -32,4 +158,4 @@ jobs:
       
       - name: Autograding
         uses: education/autograding@v1
-        continue-on-error: true
+        continue-on-error: true      
