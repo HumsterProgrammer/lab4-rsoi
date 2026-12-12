@@ -18,7 +18,7 @@ services:
       retries: 20
 
   loyalty:
-    build: ./services/service_loyalty
+    build: ./v2/service_loyalty
     environment:
       DB_HOST: loyalty_db
       DB_PORT: 5432
@@ -30,7 +30,7 @@ services:
       postgres: {condition: service_healthy}
 
   payment:
-    build: ./services/service_payment
+    build: ./v2/service_payment
     environment:
       DB_HOST: payment_db
       DB_NAME: payments
@@ -41,7 +41,7 @@ services:
       postgres: {condition: service_healthy}
 
   reservation:
-    build: ./services/service_reservation
+    build: ./v2/service_reservation
     environment:
       DB_HOST: reservation_db
       DB_NAME: reservations
@@ -52,7 +52,7 @@ services:
       postgres: {condition: service_healthy}
 
   gateway:
-    build: ./services/service_gateway
+    build: ./v2/service_gateway
     environment:
       RESERVATION_URL: http://reservation:8070
       PAYMENT_URL: http://payment:8060
